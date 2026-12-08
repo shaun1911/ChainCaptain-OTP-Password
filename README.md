@@ -67,23 +67,44 @@ BLE 初始化被刻意放在**首帧渲染之后**：蓝牙控制器会抢 DMA �
 |---|---|
 | OTP | `A` 把当前口令打进电脑（未配对时翻页看详情）、`B`/`C` 切账号、`Home` 退出 |
 | PASSWORDS | `A` 输入当前条目、`B`/`C` 切换、`Home` 退出 |
-| BLUETOOTH | `A` 执行、`B`/`C` 选择；可开/关广播、`pairing mode` 换主机、解除绑定 |
+| BLUETOOTH | `A` 执行、`B`/`C` 选择；`pairing mode` 换主机、开/关广播、查看状态 |
 
 `pairing mode` 会断开当前电脑、记住它的地址并在 120 秒内拒绝它重连，这样另一台电脑才能搜到设备
 （BLE 外设在已连接时不会广播）。
 
 ## 串口协议
 
-控制台走 USB-Serial/JTAG，回复带前缀 `#OTP ` / `#PWD ` / `#BLE `。
+控制台走 USB-Serial/JTAG（115200 8N1），回复带前缀 `#OTP ` / `#PWD ` / `#BLE `。
+注意是 USB-Serial/JTAG 而不是 UART 引脚，`idf.py monitor` 直接可用。
 
 ```
-OTP STATUS | CODE | TYPE | LIST | TIME<epoch> | ADD<base32> [issuer=][account=][digits=][period=][algo=]
-OTP DEL<i> | SELECT<i> | CLEAR | SHOW | HELP
-PWD LIST | ADD name= user= pass= mode=login|pass | DEL<i> | SELECT<i> | TYPE[i] | CLEAR | SHOW
-BLE STATUS | START | STOP | CLEAR | PAIR | SHOW | KBD TYPE <text>
+OTP  PING | STATUS | CODE | TYPE | LIST | SHOW | HELP
+OTP  TIME <epoch>
+OTP  ADD <base32> [issuer=][account=][digits=][period=][algo=]
+OTP  DEL <i> | SELECT <i> | CLEAR
+PWD  LIST | SHOW | CLEAR
+PWD  ADD name= user= pass= mode=login|pass
+PWD  DEL <i> | SELECT <i> | TYPE [i]
+BLE  STATUS | START | STOP | CLEAR | PAIR | SHOW
+BLE  KBD TYPE <text>
 ```
 
-字段值按 URL 编码，所以名称/密码里可以有空格、中文、`&`、`|`。
+- 字段值按 URL 编码，所以名称/密码里可以有空格、中文、`&`、`|`。
+- `OTP ADD` 的密钥是 Base32（也接受整条 `otpauth://totp/...`，由桌面工具解析后下发）。
+- `OTP` 保留了一组早期别名（`SETKEY` / `SECRET` / `CLEARKEY` / `SETTIME` / `REMOVE`），
+  供脚本兼容，新代码用上表里的写法。
+- 上限：TOTP 账号 **8 个**，密码条目 **16 个**（NVS 字符串 4000 字节限制）。
+- `OTP TYPE` / `PWD TYPE` 需要蓝牙已连接；未配对返回 `ERR TYPE no BLE host connected`。
+
+## 界面
+
+桌面工具的三个典型状态（深色卡片式：口令主卡、TOTP/密码分栏、蓝牙状态、通讯日志）：
+
+| 未连接 | 已连接 · 6 位口令 | 8 位 / 60 秒账号 |
+|---|---|---|
+| ![未连接](tools/otp-tool/screenshots/01-disconnected.png) | ![已连接](tools/otp-tool/screenshots/02-otp.png) | ![8 位](tools/otp-tool/screenshots/03-eight-digit.png) |
+
+设备端界面（PASSWORDS / BLUETOOTH）见 [docs/chain-captain/PASSWORD.md](docs/chain-captain/PASSWORD.md)。
 
 ## 桌面工具
 

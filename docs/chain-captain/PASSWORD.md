@@ -83,8 +83,8 @@ python .\tools\otp-serial-tool\otp_tool.py --port COM4
 
 | 动作 | 作用 |
 |---|---|
-| `advertising: toggle` | 停止 / 开始广播（连接中不让切） |
-| `forget paired PCs` | 清掉所有绑定并立刻重新广播 |
+| `pairing mode (new PC)` | 断开当前电脑、记住它并在 120 秒内拒绝它重连，让新电脑能搜到 |
+| `advertising: toggle` | 停止 / 开始广播（连接中会提示改用配对模式） |
 | `show status` | 把当前 bonds/adv 数字打到提示行 |
 
 ### 桌面工具里
@@ -195,8 +195,8 @@ DMA-capable 内部 RAM 抢光，M5GFX 拿到 NULL 没有判空。修法：
 
 - **密码在 NVS 里是明文**（JSON）。设备丢了等于密码泄露。硬化方向：开 NVS 加密，
   或做设备 PIN 解锁 + 内存中解密（用户当前选择了"不加锁"，所以没做）。
-- **设备端 app 已就绪**（`main/apps/app_pwd/`）：列表 + `B`/`C` 切换 + `A` 打字 + 蓝牙状态。
-  屏幕上的**蓝牙设置页**（配对开关、解绑）还没做，这些仍走桌面工具。
+- **设备端界面已就绪**：`PASSWORDS`（列表 + `B`/`C` 切换 + `A` 打字 + 蓝牙状态）与
+  `BLUETOOTH`（配对模式 / 广播开关 / 状态）都在启动器里，不接电脑也能操作。
 - **屏幕没有中文字库**：条目名建议用英文，中文在设备上会显示成乱码（工具里正常）。
 - **BLE 键盘到不了预启动阶段**（BIOS/BitLocker PIN）——这是蓝牙的固有边界。
 - Wi-Fi 与蓝牙共用射频，重度 Wi-Fi 传输时按键可能会慢一点。

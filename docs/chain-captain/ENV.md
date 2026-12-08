@@ -198,7 +198,8 @@ Sketch uses 596471 bytes (45%) of program storage space. Maximum is 1310720 byte
 - 库：`M5Unified 0.3.1`、`M5GFX 0.3.1`、`M5Chain 1.0.10`、`M5PM1 1.0.7`、`M5IOE1 1.0.9`。
 - ⚠️ **Arduino 默认分区方案 app 上限只有 1.31MB**，而 IDF 工程的分区表给了 5.5MB。
   做正式固件（带 LVGL/字库/音频）时要在 Tools 里换更大的 Partition Scheme，否则会超。
-- 尚未实机烧录：本机 COM3 有串口设备但未确认是不是 Chain Captain，避免刷错板子。
+- 实机验证：`idf.py -p COM4 flash` 已多次验证可用（USB-Serial/JTAG，重启后自动重连）。
+  注意本机还有别的 ESP32-S3（COM3 / COM5，VID 303A:1001），刷之前先确认端口对应哪块板。
 
 ## 6. 踩过的坑
 
