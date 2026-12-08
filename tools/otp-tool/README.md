@@ -3,6 +3,8 @@
 配合 `chain-captain/userdemo` 里的 `app_otp`、`app_pwd`、`app_bt` 使用：给 Chain Captain 对时、
 管理 TOTP 账号和密码库、控制蓝牙配对，并通过蓝牙键盘把口令/密码打进电脑。
 
+![界面](screenshot.png)
+
 ## 直接用 exe（推荐）
 
 ```

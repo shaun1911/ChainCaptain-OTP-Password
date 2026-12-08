@@ -44,15 +44,15 @@ from PySide6.QtCore import QThread, Qt, QTimer, Signal
 from PySide6.QtGui import QFont, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
+    QFrame,
     QComboBox,
-    QGridLayout,
-    QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QListWidget,
     QPlainTextEdit,
     QProgressBar,
+    QSizePolicy,
     QPushButton,
     QVBoxLayout,
     QWidget,
@@ -260,7 +260,8 @@ class OtpTool(QWidget):
     def __init__(self, initial_port: Optional[str]) -> None:
         super().__init__()
         self.setWindowTitle("Chain Captain · OTP 串口工具")
-        self.resize(860, 820)
+        self.resize(1000, 900)
+        self.setMinimumSize(940, 820)
 
         self._thread: Optional[SerialThread] = None
         self._state = DeviceState()
@@ -280,172 +281,332 @@ class OtpTool(QWidget):
         self._tick.start()
 
         self._build_ui(initial_port)
+        self._apply_theme()
         self._refresh_ports()
         self._update_status_labels()
 
     # ------------------------------------------------------------------ layout
 
+    # ---------------------------------------------------------------- theme
+
+    def _apply_theme(self) -> None:
+        QApplication.instance().setStyle("Fusion")
+        self.setStyleSheet(
+            """
+            QWidget { background: #0E1116; color: #E6EDF3; font-size: 13px; }
+            QFrame#AppBar, QFrame#Card {
+                background: #151A21; border: 1px solid #222A35; border-radius: 12px;
+            }
+            QLabel { background: transparent; }
+            QLabel#AppTitle { font-size: 17px; font-weight: 700; color: #F0F6FC; }
+            QLabel#CardTitle { font-size: 13px; font-weight: 600; color: #C9D1D9; letter-spacing: 0.4px; }
+            QLabel#Muted { color: #8B949E; }
+            QLabel#Code {
+                font-family: Consolas, "Cascadia Mono", monospace;
+                font-size: 40px; font-weight: 700; color: #3FB950; letter-spacing: 6px;
+            }
+            QLabel#Pill {
+                background: #1B222B; color: #8B949E; border-radius: 11px;
+                padding: 4px 12px; font-size: 12px;
+            }
+            QLabel#Pill[state="ok"] { background: #12331F; color: #3FB950; }
+            QLabel#Pill[state="warn"] { background: #332701; color: #D29922; }
+
+            QLineEdit, QComboBox, QPlainTextEdit, QListWidget {
+                background: #0F141A; border: 1px solid #2A3441; border-radius: 8px;
+                padding: 6px 10px; selection-background-color: #1F6F3F;
+            }
+            QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus { border: 1px solid #2EA043; }
+            QComboBox QAbstractItemView {
+                background: #151A21; border: 1px solid #2A3441;
+                selection-background-color: #1F6F3F;
+            }
+            QListWidget { padding: 4px; }
+            QListWidget::item { padding: 8px 10px; border-radius: 6px; color: #C9D1D9; }
+            QListWidget::item:hover { background: #1B222B; }
+            QListWidget::item:selected { background: #17352A; color: #F0F6FC; }
+
+            QPushButton {
+                background: #1B222B; border: 1px solid #2A3441; border-radius: 8px;
+                padding: 8px 16px; min-height: 20px; color: #C9D1D9; font-weight: 500;
+            }
+            QPushButton:hover { background: #232C37; border-color: #3A4756; }
+            QPushButton:pressed { background: #151A21; }
+            QPushButton#Primary {
+                background: #238636; border: 1px solid #2EA043; color: #FFFFFF; font-weight: 600;
+            }
+            QPushButton#Primary:hover { background: #2EA043; }
+            QPushButton#Primary:disabled { background: #1B222B; color: #57606A; border-color: #2A3441; }
+            QPushButton#Danger { color: #F85149; border-color: #46232A; }
+            QPushButton#Danger:hover { background: #2A1719; border-color: #6E2D36; }
+
+            QPlainTextEdit#Log {
+                font-family: Consolas, "Cascadia Mono", monospace; font-size: 11px;
+                color: #8B949E; background: #0B0F14;
+            }
+            QProgressBar { background: #1B222B; border: none; border-radius: 3px; height: 6px; }
+            QProgressBar::chunk { background: #2EA043; border-radius: 3px; }
+            QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
+            QScrollBar::handle:vertical { background: #2A3441; border-radius: 5px; min-height: 24px; }
+            QScrollBar::handle:vertical:hover { background: #3A4756; }
+            QScrollBar::add-line, QScrollBar::sub-line { height: 0; }
+            """
+        )
+
+    @staticmethod
+    def _card(title: str, subtitle: str = "") -> tuple:
+        card = QFrame()
+        card.setObjectName("Card")
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setSpacing(10)
+
+        head = QHBoxLayout()
+        head.setSpacing(8)
+        label = QLabel(title)
+        label.setObjectName("CardTitle")
+        head.addWidget(label)
+        if subtitle:
+            hint = QLabel(subtitle)
+            hint.setObjectName("Muted")
+            head.addWidget(hint)
+        head.addStretch(1)
+        layout.addLayout(head)
+        return card, layout, head
+
     def _build_ui(self, initial_port: Optional[str]) -> None:
         root = QVBoxLayout(self)
+        root.setContentsMargins(18, 16, 18, 16)
+        root.setSpacing(12)
 
-        connection = QHBoxLayout()
-        connection.addWidget(QLabel("串口"))
+        # ------------------------------------------------------------ app bar
+        bar = QFrame()
+        bar.setObjectName("AppBar")
+        bar_layout = QHBoxLayout(bar)
+        bar_layout.setContentsMargins(18, 14, 18, 14)
+        bar_layout.setSpacing(10)
+
+        titles = QVBoxLayout()
+        titles.setSpacing(2)
+        app_title = QLabel("Chain Captain")
+        app_title.setObjectName("AppTitle")
+        app_sub = QLabel("OTP 口令 · 密码库 · 蓝牙键盘")
+        app_sub.setObjectName("Muted")
+        titles.addWidget(app_title)
+        titles.addWidget(app_sub)
+        bar_layout.addLayout(titles)
+        bar_layout.addStretch(1)
+
+        self.connection_label = QLabel("未连接")
+        self.connection_label.setObjectName("Pill")
+        bar_layout.addWidget(self.connection_label)
+
         self.port_combo = QComboBox()
-        self.port_combo.setMinimumWidth(160)
-        connection.addWidget(self.port_combo)
+        self.port_combo.setMinimumWidth(120)
+        bar_layout.addWidget(self.port_combo)
+
         self.refresh_button = QPushButton("刷新")
         self.refresh_button.clicked.connect(self._refresh_ports)
-        connection.addWidget(self.refresh_button)
+        bar_layout.addWidget(self.refresh_button)
+
         self.connect_button = QPushButton("连接")
+        self.connect_button.setObjectName("Primary")
         self.connect_button.clicked.connect(self._toggle_connection)
-        connection.addWidget(self.connect_button)
-        self.connection_label = QLabel("未连接")
-        connection.addWidget(self.connection_label, 1)
-        root.addLayout(connection)
+        bar_layout.addWidget(self.connect_button)
+
+        root.addWidget(bar)
 
         if initial_port:
             index = self.port_combo.findText(initial_port)
             if index >= 0:
                 self.port_combo.setCurrentIndex(index)
 
-        # Clock
-        clock_box = QGroupBox("时间（TOTP 对时间敏感，先对时）")
-        clock_layout = QGridLayout(clock_box)
+        # ------------------------------------------------------- code hero
+        hero = QFrame()
+        hero.setObjectName("Card")
+        hero_layout = QVBoxLayout(hero)
+        hero_layout.setContentsMargins(20, 14, 20, 12)
+        hero_layout.setSpacing(10)
+
+        hero_head = QHBoxLayout()
+        self.secret_state_label = QLabel("设备未存密钥（添加一个账号）")
+        self.secret_state_label.setObjectName("Muted")
+        self.secret_state_label.setWordWrap(True)
+        hero_head.addWidget(self.secret_state_label)
+        hero_head.addStretch(1)
         self.clock_label = QLabel("-")
-        self.clock_label.setFont(QFont("Consolas", 13, QFont.Weight.Bold))
-        clock_layout.addWidget(QLabel("设备时间"), 0, 0)
-        clock_layout.addWidget(self.clock_label, 0, 1, 1, 4)
-        self.sync_button = QPushButton("同步电脑时间 (UTC)")
-        self.sync_button.clicked.connect(self._sync_time)
-        clock_layout.addWidget(self.sync_button, 1, 0, 1, 2)
-        clock_layout.addWidget(QLabel("手动 epoch"), 1, 2)
-        self.epoch_input = QLineEdit()
-        self.epoch_input.setPlaceholderText("如 1700000010")
-        clock_layout.addWidget(self.epoch_input, 1, 3)
-        self.epoch_button = QPushButton("写入")
-        self.epoch_button.clicked.connect(self._apply_manual_epoch)
-        clock_layout.addWidget(self.epoch_button, 1, 4)
-        root.addWidget(clock_box)
+        self.clock_label.setObjectName("Muted")
+        self.clock_label.setFont(QFont("Consolas", 10))
+        hero_head.addWidget(self.clock_label)
+        hero_layout.addLayout(hero_head)
 
-        # Tokens
-        token_box = QGroupBox("账号（设备最多 8 个，屏幕上按 B/C 切换）")
-        token_layout = QGridLayout(token_box)
-
-        self.secret_input = QLineEdit()
-        self.secret_input.setPlaceholderText("Base32 密钥，或整条 otpauth://totp/... URI")
-        token_layout.addWidget(self.secret_input, 0, 0, 1, 4)
-
-        self.add_button = QPushButton("添加账号")
-        self.add_button.clicked.connect(self._add_token)
-        token_layout.addWidget(self.add_button, 0, 4)
-
-        self.parsed_label = QLabel("")
-        self.parsed_label.setStyleSheet("color: #6a9955;")
-        token_layout.addWidget(self.parsed_label, 1, 0, 1, 5)
-
-        self.token_list = QListWidget()
-        self.token_list.setFixedHeight(96)
-        token_layout.addWidget(self.token_list, 2, 0, 1, 3)
-
-        side = QVBoxLayout()
-        self.select_button = QPushButton("设为当前")
-        self.select_button.clicked.connect(self._select_token)
-        side.addWidget(self.select_button)
-        self.delete_button = QPushButton("删除")
-        self.delete_button.clicked.connect(self._delete_token)
-        side.addWidget(self.delete_button)
-        self.show_button = QPushButton("在设备上显示")
-        self.show_button.clicked.connect(lambda: self._send("OTP SHOW"))
-        side.addWidget(self.show_button)
-        self.otp_type_button = QPushButton("在电脑上输入口令")
-        self.otp_type_button.clicked.connect(lambda: self._send("OTP TYPE"))
-        side.addWidget(self.otp_type_button)
-        side.addStretch(1)
-        token_layout.addLayout(side, 2, 3, 1, 2)
-
-        self.secret_state_label = QLabel("-")
-        token_layout.addWidget(self.secret_state_label, 3, 0, 1, 5)
-        root.addWidget(token_box)
-
-        # Passwords (typed over Bluetooth HID)
-        pwd_box = QGroupBox("密码（通过蓝牙键盘输入到电脑）")
-        pwd_layout = QGridLayout(pwd_box)
-
-        self.pwd_name = QLineEdit()
-        self.pwd_name.setPlaceholderText("名称，如 GitHub")
-        pwd_layout.addWidget(self.pwd_name, 0, 0)
-        self.pwd_user = QLineEdit()
-        self.pwd_user.setPlaceholderText("用户名")
-        pwd_layout.addWidget(self.pwd_user, 0, 1)
-        self.pwd_secret = QLineEdit()
-        self.pwd_secret.setPlaceholderText("密码")
-        self.pwd_secret.setEchoMode(QLineEdit.EchoMode.Password)
-        pwd_layout.addWidget(self.pwd_secret, 0, 2)
-        self.pwd_mode = QComboBox()
-        self.pwd_mode.addItems(["登录表单（用户名+Tab+密码+回车）", "仅密码"])
-        pwd_layout.addWidget(self.pwd_mode, 0, 3)
-        self.pwd_add_button = QPushButton("添加条目")
-        self.pwd_add_button.clicked.connect(self._add_password)
-        pwd_layout.addWidget(self.pwd_add_button, 0, 4)
-
-        self.pwd_list = QListWidget()
-        self.pwd_list.setFixedHeight(96)
-        pwd_layout.addWidget(self.pwd_list, 1, 0, 1, 3)
-
-        pwd_side = QVBoxLayout()
-        self.pwd_select_button = QPushButton("设为当前")
-        self.pwd_select_button.clicked.connect(self._select_password)
-        pwd_side.addWidget(self.pwd_select_button)
-        self.pwd_type_button = QPushButton("在电脑上输入")
-        self.pwd_type_button.clicked.connect(self._type_password)
-        pwd_side.addWidget(self.pwd_type_button)
-        self.pwd_delete_button = QPushButton("删除")
-        self.pwd_delete_button.clicked.connect(self._delete_password)
-        pwd_side.addWidget(self.pwd_delete_button)
-        pwd_side.addStretch(1)
-        pwd_layout.addLayout(pwd_side, 1, 3, 1, 2)
-
-        self.ble_label = QLabel("蓝牙：未知")
-        pwd_layout.addWidget(self.ble_label, 2, 0, 1, 3)
-
-        ble_buttons = QHBoxLayout()
-        self.ble_clear_button = QPushButton("解除配对")
-        self.ble_clear_button.clicked.connect(self._clear_ble_bonds)
-        ble_buttons.addWidget(self.ble_clear_button)
-        self.ble_toggle_button = QPushButton("开始/停止广播")
-        self.ble_toggle_button.clicked.connect(self._toggle_ble_advertising)
-        ble_buttons.addWidget(self.ble_toggle_button)
-        pwd_layout.addLayout(ble_buttons, 2, 3, 1, 2)
-        root.addWidget(pwd_box)
-
-        # Live code
-        code_box = QGroupBox("当前口令")
-        code_layout = QVBoxLayout(code_box)
         self.code_label = QLabel("------")
+        self.code_label.setObjectName("Code")
         self.code_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.code_label.setFont(QFont("Consolas", 42, QFont.Weight.Bold))
-        code_layout.addWidget(self.code_label)
+        self.code_label.setFont(QFont("Consolas", 46, QFont.Weight.Bold))
+        hero_layout.addWidget(self.code_label)
+
         self.progress = QProgressBar()
         self.progress.setRange(0, 30)
         self.progress.setTextVisible(False)
-        self.progress.setFixedHeight(10)
-        code_layout.addWidget(self.progress)
-        self.local_label = QLabel("本地校验：-")
-        self.local_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        code_layout.addWidget(self.local_label)
-        root.addWidget(code_box)
+        self.progress.setFixedHeight(6)
+        hero_layout.addWidget(self.progress)
 
-        # Log
-        log_box = QGroupBox("通讯日志")
-        log_layout = QVBoxLayout(log_box)
+        self.local_label = QLabel("本地校验：-")
+        self.local_label.setObjectName("Muted")
+        self.local_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        hero_layout.addWidget(self.local_label)
+
+        hero_actions = QHBoxLayout()
+        hero_actions.setSpacing(8)
+        self.otp_type_button = QPushButton("在电脑上输入")
+        self.otp_type_button.setObjectName("Primary")
+        self.otp_type_button.clicked.connect(lambda: self._send("OTP TYPE"))
+        hero_actions.addWidget(self.otp_type_button)
+
+        self.show_button = QPushButton("在设备上显示")
+        self.show_button.clicked.connect(lambda: self._send("OTP SHOW"))
+        hero_actions.addWidget(self.show_button)
+
+        self.sync_button = QPushButton("同步时间")
+        self.sync_button.clicked.connect(self._sync_time)
+        hero_actions.addWidget(self.sync_button)
+
+        hero_actions.addStretch(1)
+        hero_actions.addWidget(QLabel("手动 epoch"))
+        self.epoch_input = QLineEdit()
+        self.epoch_input.setPlaceholderText("如 1700000010")
+        self.epoch_input.setMaximumWidth(140)
+        hero_actions.addWidget(self.epoch_input)
+        self.epoch_button = QPushButton("写入")
+        self.epoch_button.clicked.connect(self._apply_manual_epoch)
+        hero_actions.addWidget(self.epoch_button)
+        hero_layout.addLayout(hero_actions)
+
+        root.addWidget(hero)
+
+        # ------------------------------------------------- accounts + vault
+        columns = QHBoxLayout()
+        columns.setSpacing(12)
+
+        token_card, token_layout, token_head = self._card("TOTP 账号", "最多 8 个")
+        self.token_count_label = QLabel("0/8")
+        self.token_count_label.setObjectName("Muted")
+        token_head.addWidget(self.token_count_label)
+
+        self.secret_input = QLineEdit()
+        self.secret_input.setPlaceholderText("Base32 密钥，或整条 otpauth://totp/... URI")
+        token_layout.addWidget(self.secret_input)
+
+        token_row = QHBoxLayout()
+        token_row.setSpacing(8)
+        self.add_button = QPushButton("添加账号")
+        self.add_button.setObjectName("Primary")
+        self.add_button.clicked.connect(self._add_token)
+        token_row.addWidget(self.add_button)
+
+        self.select_button = QPushButton("设为当前")
+        self.select_button.clicked.connect(self._select_token)
+        token_row.addWidget(self.select_button)
+
+        self.delete_button = QPushButton("删除")
+        self.delete_button.setObjectName("Danger")
+        self.delete_button.clicked.connect(self._delete_token)
+        token_row.addWidget(self.delete_button)
+        token_row.addStretch(1)
+        token_layout.addLayout(token_row)
+
+        self.parsed_label = QLabel("")
+        self.parsed_label.setObjectName("Muted")
+        self.parsed_label.setWordWrap(True)
+        token_layout.addWidget(self.parsed_label)
+
+        self.token_list = QListWidget()
+        self.token_list.setMinimumHeight(100)
+        token_layout.addWidget(self.token_list, 1)
+        columns.addWidget(token_card, 1)
+
+        pwd_card, pwd_layout, _ = self._card("密码库", "通过蓝牙键盘输入")
+        pwd_form = QHBoxLayout()
+        pwd_form.setSpacing(8)
+        self.pwd_name = QLineEdit()
+        self.pwd_name.setPlaceholderText("名称")
+        pwd_form.addWidget(self.pwd_name)
+        self.pwd_user = QLineEdit()
+        self.pwd_user.setPlaceholderText("用户名")
+        pwd_form.addWidget(self.pwd_user)
+        self.pwd_secret = QLineEdit()
+        self.pwd_secret.setPlaceholderText("密码")
+        self.pwd_secret.setEchoMode(QLineEdit.EchoMode.Password)
+        pwd_form.addWidget(self.pwd_secret)
+        self.pwd_mode = QComboBox()
+        self.pwd_mode.addItems(["登录表单", "仅密码"])
+        pwd_form.addWidget(self.pwd_mode)
+        self.pwd_add_button = QPushButton("添加")
+        self.pwd_add_button.setObjectName("Primary")
+        self.pwd_add_button.clicked.connect(self._add_password)
+        pwd_form.addWidget(self.pwd_add_button)
+        pwd_layout.addLayout(pwd_form)
+
+        self.pwd_list = QListWidget()
+        self.pwd_list.setMinimumHeight(100)
+        pwd_layout.addWidget(self.pwd_list, 1)
+
+        pwd_row = QHBoxLayout()
+        pwd_row.setSpacing(8)
+        self.pwd_type_button = QPushButton("在电脑上输入")
+        self.pwd_type_button.setObjectName("Primary")
+        self.pwd_type_button.clicked.connect(self._type_password)
+        pwd_row.addWidget(self.pwd_type_button)
+        self.pwd_select_button = QPushButton("设为当前")
+        self.pwd_select_button.clicked.connect(self._select_password)
+        pwd_row.addWidget(self.pwd_select_button)
+        self.pwd_delete_button = QPushButton("删除")
+        self.pwd_delete_button.setObjectName("Danger")
+        self.pwd_delete_button.clicked.connect(self._delete_password)
+        pwd_row.addWidget(self.pwd_delete_button)
+        pwd_row.addStretch(1)
+        pwd_layout.addLayout(pwd_row)
+        columns.addWidget(pwd_card, 1)
+
+        root.addLayout(columns, 1)
+
+        # ------------------------------------------------------- bluetooth
+        ble_card, ble_layout, ble_head = self._card("蓝牙连接", "单连接：换电脑要先用配对模式")
+        self.ble_label = QLabel("蓝牙：未知")
+        self.ble_label.setObjectName("Pill")
+        ble_head.addWidget(self.ble_label)
+        ble_layout.setContentsMargins(16, 10, 16, 10)
+
+        ble_row = QHBoxLayout()
+        ble_row.setSpacing(8)
+        ble_row.addStretch(1)
+        self.ble_toggle_button = QPushButton("开始 / 停止广播")
+        self.ble_toggle_button.clicked.connect(self._toggle_ble_advertising)
+        ble_row.addWidget(self.ble_toggle_button)
+        self.ble_clear_button = QPushButton("解除配对")
+        self.ble_clear_button.setObjectName("Danger")
+        self.ble_clear_button.clicked.connect(self._clear_ble_bonds)
+        ble_row.addWidget(self.ble_clear_button)
+        ble_layout.addLayout(ble_row)
+        root.addWidget(ble_card)
+
+        # ------------------------------------------------------------- log
+        log_card, log_layout, log_head = self._card("通讯日志")
+        self.clear_log_button = QPushButton("清空")
+        self.clear_log_button.clicked.connect(lambda: self.log_view.clear())
+        log_head.addWidget(self.clear_log_button)
+
         self.log_view = QPlainTextEdit()
+        self.log_view.setObjectName("Log")
         self.log_view.setReadOnly(True)
         self.log_view.setMaximumBlockCount(2000)
         self.log_view.setFont(QFont("Consolas", 9))
+        self.log_view.setFixedHeight(88)
         log_layout.addWidget(self.log_view)
-        root.addWidget(log_box, 1)
+        log_card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
+        root.addWidget(log_card)
 
-        # Connected last: the handler touches widgets created above.
         self.secret_input.textChanged.connect(self._on_secret_text_changed)
 
     # ------------------------------------------------------------------ actions
@@ -486,8 +647,15 @@ class OtpTool(QWidget):
             self._thread = None
         self.connect_button.setText("连接")
 
+    def _set_pill(self, label: QLabel, text: str, state: str) -> None:
+        # Colour a status pill through its [state] style property.
+        label.setText(text)
+        label.setProperty('state', state)
+        label.style().unpolish(label)
+        label.style().polish(label)
+
     def _on_connection_changed(self, connected: bool, message: str) -> None:
-        self.connection_label.setText(message)
+        self._set_pill(self.connection_label, message, 'ok' if connected else 'warn')
         if connected:
             self._status_poll.start()
             self._send("OTP PING")
@@ -499,6 +667,7 @@ class OtpTool(QWidget):
             self._state = DeviceState()
             self._tokens.clear()
             self.token_list.clear()
+            self.token_count_label.setText("0/8")
             self._update_status_labels()
             self.connect_button.setText("连接")
             if self._thread is not None:
@@ -674,7 +843,11 @@ class OtpTool(QWidget):
                 text = "蓝牙：未广播（点开始/停止广播）"
             if "bonds" in fields:
                 text += f" · 已绑定 {fields['bonds']} 台"
-            self.ble_label.setText(text)
+            self._set_pill(
+                self.ble_label,
+                text,
+                'ok' if fields.get('connected') == '1' else ('warn' if fields.get('adv') == '1' else ''),
+            )
             self._ble_advertising = fields.get("adv") == "1"
         elif body.startswith(("OK CLEAR", "OK STOP", "OK START")):
             self._send("BLE STATUS")
@@ -791,6 +964,7 @@ class OtpTool(QWidget):
             )
 
         self._tokens = rows
+        self.token_count_label.setText(f"{len(rows)}/8")
         self.token_list.clear()
         for row in rows:
             self.token_list.addItem(row.label())
