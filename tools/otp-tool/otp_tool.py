@@ -59,7 +59,10 @@ from PySide6.QtWidgets import (
 )
 
 PROTOCOL_PREFIXES = ("#OTP ", "#PWD ", "#BLE ")
-STATUS_POLL_MS = 1000
+# Heartbeat only: the countdown/code are computed locally. 1 s made the device receive
+# 60 commands per minute and flooded its console log.
+STATUS_POLL_MS = 5000
+CODE_REQUEST_MIN_INTERVAL = 2.0
 ALGORITHM_NAMES = {"SHA1": "sha1", "SHA256": "sha256"}
 
 
@@ -266,6 +269,7 @@ class OtpTool(QWidget):
         self._thread: Optional[SerialThread] = None
         self._state = DeviceState()
         self._state_at = 0.0
+        self._last_code_request = 0.0
         self._tokens: list[TokenRow] = []
         self._passwords: list[PasswordRow] = []
         self._pwd_selected = 0
@@ -431,7 +435,7 @@ class OtpTool(QWidget):
         hero_head = QHBoxLayout()
         self.secret_state_label = QLabel("设备未存密钥（添加一个账号）")
         self.secret_state_label.setObjectName("Muted")
-        self.secret_state_label.setWordWrap(True)
+        self.secret_state_label.setWordWrap(False)
         hero_head.addWidget(self.secret_state_label)
         hero_head.addStretch(1)
         self.clock_label = QLabel("-")
@@ -679,6 +683,13 @@ class OtpTool(QWidget):
             return
         self._log(f"> {command}", outgoing=True)
         self._thread.send(command)
+
+    def _request_code(self) -> None:
+        now = time.time()
+        if now - self._last_code_request < CODE_REQUEST_MIN_INTERVAL:
+            return
+        self._last_code_request = now
+        self._send("OTP CODE")
 
     def _request_status(self) -> None:
         self._send("OTP STATUS")
@@ -997,8 +1008,8 @@ class OtpTool(QWidget):
         if state.key_set:
             who = " / ".join(part for part in (state.issuer, state.account) if part) or "未命名"
             self.secret_state_label.setText(
-                f"当前：{who}   第 {state.index + 1} / {state.count} 个"
-                f"   {state.digits}位/{state.period}s/{state.algorithm}"
+                f"当前：{who} · {state.index + 1}/{state.count} · "
+                f"{state.digits}位/{state.period}s/{state.algorithm}"
             )
         else:
             self.secret_state_label.setText("设备未存密钥（添加一个账号）")
@@ -1026,21 +1037,30 @@ class OtpTool(QWidget):
         self.progress.setRange(0, period)
         self.progress.setValue(remaining)
 
-        code = state.code or "------"
+        secret = self._local_secret()
+        digits = state.digits or 6
+
+        if secret is not None:
+            # We hold the secret: compute every frame, so the code rolls over exactly on
+            # time without asking the device. No serial traffic at all here.
+            code = totp(secret, epoch_now, period, digits, state.algorithm or "sha1")
+            self.local_label.setText("本地计算（与设备同源算法）")
+        else:
+            # Device-reported code is only valid for the period it was generated in.
+            same_period = state.epoch >= 0 and (epoch_now // period) == (state.epoch // period)
+            code = state.code if same_period and state.code else ""
+            if not code:
+                self._request_code()
+                self.local_label.setText("等待设备返回本周期口令…")
+            else:
+                self.local_label.setText("口径来自设备（本次会话没有密钥副本）")
+
         if len(code) == 6:
             self.code_label.setText(f"{code[:3]} {code[3:]}")
         elif len(code) == 8:
             self.code_label.setText(f"{code[:4]} {code[4:]}")
         else:
-            self.code_label.setText(code)
-
-        secret = self._local_secret()
-        if secret is None:
-            self.local_label.setText("本地校验：本次会话没有这个账号的密钥副本")
-        else:
-            local = totp(secret, epoch_now, period, state.digits or 6, state.algorithm or "sha1")
-            match = "✓ 一致" if local == state.code else "✗ 不一致"
-            self.local_label.setText(f"本地校验：{local}  {match}")
+            self.code_label.setText(code or "------")
 
     def _log(self, text: str, dim: bool = False, outgoing: bool = False) -> None:
         prefix = "" if dim else ("→ " if outgoing else "← ")

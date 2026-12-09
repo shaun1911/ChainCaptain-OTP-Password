@@ -3,14 +3,18 @@
 配合 `chain-captain/userdemo` 里的 `app_otp`、`app_pwd`、`app_bt` 使用：给 Chain Captain 对时、
 管理 TOTP 账号和密码库、控制蓝牙配对，并通过蓝牙键盘把口令/密码打进电脑。
 
-| 未连接 | 已连接 · 6 位口令 | 8 位 / 60 秒账号 |
-|---|---|---|
-| ![未连接](screenshots/01-disconnected.png) | ![已连接](screenshots/02-otp.png) | ![8 位](screenshots/03-eight-digit.png) |
+## 串口占用
+
+- 状态心跳 **5 秒一次**（STATUS_POLL_MS），只用来判断连接是否还在、刷新设备时间锚点。
+- 口令是**本地算的**：会话里有密钥副本时，界面每 200ms 重绘的口令不产生任何串口命令；
+  没有副本时才在每个时间周期向设备要一次 OTP CODE（并做 2 秒节流）。
+- 结果：稳定运行时约 **12 条/分钟**，原来 1 秒轮询是 60 条/分钟。
+- 增删改、对时、切换账号后会立刻刷新一次，不需要等心跳。
 
 ## 直接用 exe（推荐）
 
 ```
-.\tools\otp-serial-tool\dist\ChainCaptainTool.exe  --port COM4
+F:\M5Stack\tools\otp-serial-tool\dist\ChainCaptainTool.exe  --port COM4
 ```
 
 单文件、免安装、不需要 Python。桌面快捷方式 **Chain Captain OTP** 就指向它（带 `--port COM4`，
@@ -19,7 +23,7 @@
 重新打包：
 
 ```powershell
-cd .\tools\otp-serial-tool
+cd F:\M5Stack\tools\otp-serial-tool
 .\build-exe.ps1            # 只打包
 .\build-exe.ps1 -Open      # 打包并启动
 ```
@@ -28,7 +32,7 @@ cd .\tools\otp-serial-tool
 
 ```powershell
 python -m pip install pyserial PySide6
-python .\tools\otp-serial-tool\otp_tool.py --port COM4
+python F:\M5Stack\tools\otp-serial-tool\otp_tool.py --port COM4
 ```
 
 （本机已装 PySide6 6.11.1 / pyserial 3.5。）
@@ -37,9 +41,9 @@ python .\tools\otp-serial-tool\otp_tool.py --port COM4
 2. **先对时**：点“同步电脑时间 (UTC)”。TOTP 依赖准确的 UTC 时间，没对时的话口令一定是错的
    （设备上会显示 `TIME NOT SYNCED`）。
 3. **添加账号**：输入框支持两种粘法——
-   - 裸 Base32：`JBSWY3DPEHPK3PXP`（带不带空格分组都可以），会存成“未命名”
+   - 裸 Base32：`3fzrporhtbu6ff5n`（带不带空格分组都可以），会存成“未命名”
    - 整条 **`otpauth://totp/...` URI**：解析出 secret / digits / period / algorithm / issuer / account，
-     输入框下面回显 `识别为 otpauth：ExampleCorp / alice · 6 位 / 30s / SHA1`
+     输入框下面回显 `识别为 otpauth：JumpServer / bzhou5 · 6 位 / 30s / SHA1`
 
    点“添加账号”写入设备。支持 `digits=6/7/8`、`period=15..300`、`algorithm=SHA1/SHA256`；
    `otpauth://hotp/...` 和超范围参数会在本地就被拦下，不会写进设备。
@@ -61,7 +65,7 @@ python .\tools\otp-serial-tool\otp_tool.py --port COM4
 | `OTP PING` | `OK PONG proto=2` |
 | `OTP STATUS` | `OK STATUS proto=2 key=0/1 count=2 index=0 issuer=… account=… digits= period= algo= tset= rtc= epoch= code= remain= clock= secret_bytes=` |
 | `OTP CODE` | `OK CODE code=123456 remain=20 epoch=… index=0` |
-| `OTP LIST` | `OK LIST count=2 sel=0` + `OK ITEMS items=0:ExampleCorp\|alice\|6\|30\|sha1;1:…` |
+| `OTP LIST` | `OK LIST count=2 sel=0` + `OK ITEMS items=0:JumpServer\|bzhou5\|6\|30\|sha1;1:…` |
 | `OTP ADD <base32> [issuer=..] [account=..] [digits=] [period=] [algo=]` | `OK ADD index=2 count=3 sel=0` |
 | `OTP DEL <index>` | `OK DEL count=2 sel=0` |
 | `OTP SELECT <index>` | `OK SELECT count=3 sel=1` |
@@ -81,14 +85,14 @@ python .\tools\otp-serial-tool\otp_tool.py --port COM4
 
 ```powershell
 # 协议层：单令牌 + 多令牌（ADD/DEL/SELECT/LIST、迁移、上限、中文名）
-python .\tools\otp_e2e_test.py COM4
-python .\tools\otp_token_test.py COM4
+python F:\M5Stack\tools\otp_e2e_test.py COM4
+python F:\M5Stack\tools\otp_token_test.py COM4
 
 # 工具本身（离屏跑 Qt，真实连设备）：多账号增删切换 + 本地校验
-$env:QT_QPA_PLATFORM='offscreen'; python .\tools\otp_tool_e2e.py
+$env:QT_QPA_PLATFORM='offscreen'; python F:\M5Stack\tools\otp_tool_e2e.py
 ```
 
-> 这些测试会改写设备里的账号列表（`otp_tool_e2e.py` 最后留下 ExampleCorp + Big Corp 两条），
+> 这些测试会改写设备里的账号列表（`otp_tool_e2e.py` 最后留下 JumpServer + Big Corp 两条），
 > 跑完用工具重新整理成你需要的账号即可。
 
 ## 注意
