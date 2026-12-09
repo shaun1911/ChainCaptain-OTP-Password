@@ -40,7 +40,7 @@ except ImportError:  # pragma: no cover - guidance for a missing dependency
     print("pyserial is required:  python -m pip install pyserial", file=sys.stderr)
     raise
 
-from PySide6.QtCore import QThread, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QThread, Qt, QTimer, Signal
 from PySide6.QtGui import QFont, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
@@ -59,9 +59,11 @@ from PySide6.QtWidgets import (
 )
 
 PROTOCOL_PREFIXES = ("#OTP ", "#PWD ", "#BLE ")
-# Heartbeat only: the countdown/code are computed locally. 1 s made the device receive
-# 60 commands per minute and flooded its console log.
-STATUS_POLL_MS = 5000
+# No polling while nothing changes. Disconnect is detected by the serial thread (a read
+# error raises and reports it), and the code/countdown run on the local clock. A slow
+# reconcile is kept only to notice changes made *on the device* (buttons, another tool),
+# because the firmware never pushes events.
+STATUS_POLL_MS = 60000
 CODE_REQUEST_MIN_INTERVAL = 2.0
 ALGORITHM_NAMES = {"SHA1": "sha1", "SHA256": "sha256"}
 
@@ -1066,6 +1068,16 @@ class OtpTool(QWidget):
         prefix = "" if dim else ("→ " if outgoing else "← ")
         self.log_view.appendPlainText(f"{prefix}{text}")
         self.log_view.moveCursor(QTextCursor.MoveOperation.End)
+
+    def changeEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        # Coming back to the window is the cheapest moment to re-sync: the user is about
+        # to look at the data anyway, and nothing is polled while it sits in the back.
+        if event.type() == QEvent.Type.ActivationChange and self.isActiveWindow():
+            if self._thread is not None:
+                self._request_status()
+                self._request_tokens()
+                self._request_passwords()
+        super().changeEvent(event)
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt naming
         self._disconnect()
