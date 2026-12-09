@@ -211,4 +211,74 @@ void PwdView::drawFooter(lgfx::LGFX_Sprite& canvas)
     canvas.drawString("Home: exit", ScreenWidth / 2, ScreenHeight - 14);
 }
 
+
+void PwdView::renderLock(const std::string& entered, int digit, const std::string& message, bool is_error,
+                         bool has_pin)
+{
+    auto& canvas = GetHAL().gfxCanvas();
+    canvas.fillScreen(ColorBackground);
+
+    canvas.setTextDatum(lgfx::textdatum_t::top_left);
+    canvas.setFont(&fonts::FreeSansBold12pt7b);
+    canvas.setTextColor(ColorText, ColorBackground);
+    canvas.drawString("LOCKED", Margin, 6);
+
+    canvas.setTextDatum(lgfx::textdatum_t::top_right);
+    canvas.setFont(&fonts::FreeSans9pt7b);
+    canvas.setTextColor(ColorMuted, ColorBackground);
+    canvas.drawString("enter PIN", ScreenWidth - Margin, 10);
+
+    if (!has_pin) {
+        canvas.setTextDatum(lgfx::textdatum_t::middle_center);
+        canvas.setFont(&fonts::FreeSansBold12pt7b);
+        canvas.setTextColor(ColorWarning, ColorBackground);
+        canvas.drawString("NO PIN SET", ScreenWidth / 2, 96);
+        canvas.setFont(&fonts::FreeSans9pt7b);
+        canvas.setTextColor(ColorMuted, ColorBackground);
+        canvas.drawString("set one in the desktop tool", ScreenWidth / 2, 126);
+        GetHAL().presentGfx();
+        return;
+    }
+
+    // Four fixed boxes; the active one shows the digit currently under B/C.
+    constexpr int BoxWidth = 46;
+    constexpr int BoxHeight = 56;
+    constexpr int Gap      = 8;
+    const int total        = static_cast<int>(pwd::PinLength) * BoxWidth + (static_cast<int>(pwd::PinLength) - 1) * Gap;
+    int x                  = (ScreenWidth - total) / 2;
+    const int y            = 56;
+
+    for (std::size_t index = 0; index < pwd::PinLength; ++index, x += BoxWidth + Gap) {
+        const bool active = index == entered.size();
+        canvas.drawRoundRect(x, y, BoxWidth, BoxHeight, 8, active ? ColorAccent : 0x39E7);
+
+        char text[4] = {};
+        if (index < entered.size()) {
+            text[0] = entered[index];
+        } else if (active) {
+            text[0] = static_cast<char>('0' + digit);
+        } else {
+            text[0] = '-';
+        }
+
+        canvas.setTextDatum(lgfx::textdatum_t::middle_center);
+        canvas.setFont(&fonts::FreeSansBold18pt7b);
+        canvas.setTextColor(active ? ColorAccent : (index < entered.size() ? ColorText : ColorMuted), ColorBackground);
+        canvas.drawString(text, x + BoxWidth / 2, y + BoxHeight / 2);
+    }
+
+    canvas.setTextDatum(lgfx::textdatum_t::top_center);
+    canvas.setFont(&fonts::FreeSans9pt7b);
+    canvas.setTextColor(is_error ? ColorWarning : ColorAccent, ColorBackground);
+    if (!message.empty()) {
+        canvas.drawString(message.c_str(), ScreenWidth / 2, 128);
+    }
+
+    canvas.setTextColor(ColorMuted, ColorBackground);
+    canvas.drawString("A: confirm   B/C: change digit", ScreenWidth / 2, 158);
+    canvas.drawString("Home: leave", ScreenWidth / 2, 176);
+
+    GetHAL().presentGfx();
+}
+
 }  // namespace view

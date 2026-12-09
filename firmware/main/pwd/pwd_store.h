@@ -40,12 +40,24 @@ bool clear();
 bool buildTypingText(std::size_t index, std::string& text, std::string& error);
 
 // Session lock: the vault starts locked on every boot and re-locks when the BLE link
-// drops (or after IdleLockMs without typing), so a device left on the desk cannot type
-// anything until it is unlocked from the desktop tool.
+// drops (or after IdleLockMs without typing). It can be opened either from the desktop
+// tool (PWD UNLOCK) or on the device itself with the PIN keypad.
 void unlock();
 void lock();
 bool isLocked();
 inline constexpr std::uint32_t IdleLockMs = 300000;  // 5 min
+
+// PIN used by the on-device keypad. Stored as salt+SHA-256 so it never appears in logs
+// or a flash dump in clear text. Unlocking with the wrong PIN 5 times triggers a cooldown.
+inline constexpr std::size_t PinLength = 4;
+inline constexpr int MaxPinAttempts = 5;
+inline constexpr std::uint32_t PinCooldownMs = 30000;
+
+bool setPin(const std::string& pin, std::string& error);
+bool hasPin();
+bool verifyPin(const std::string& pin);
+// Seconds left on the cooldown (0 when unlocking is allowed).
+std::uint32_t pinCooldownRemaining();
 
 // Console hook: handles "PWD ..." lines. Replies carry the "#PWD " prefix.
 bool handleConsoleCommand(const std::vector<std::string>& tokens);

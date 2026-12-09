@@ -26,6 +26,11 @@ public:
     // Shows a transient line under the list, e.g. "TYPING..." or an error.
     void setStatus(const std::string& message, bool is_error);
 
+    // PIN screen shown while the vault is locked. `entered` holds the confirmed digits,
+    // `digit` is the one being picked for the next position.
+    void renderLock(const std::string& entered, int digit, const std::string& message, bool is_error,
+                    bool has_pin);
+
 private:
     void draw(lgfx::LGFX_Sprite& canvas, const std::vector<pwd::Entry>& entries, std::size_t selected);
     void drawEmpty(lgfx::LGFX_Sprite& canvas);

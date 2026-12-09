@@ -223,5 +223,31 @@ DMA-capable 内部 RAM 抢光，M5GFX 拿到 NULL 没有判空。修法：
 PIN 存在电脑本地：`%APPDATA%\ChainCaptainTool\settings.json`，PBKDF2-HMAC-SHA256
 （120k 次迭代 + 随机盐），只存哈希不存明文。**忘 PIN 就要删这个文件重新设**——设备里的密码不受影响。
 
+### 设备上直接解锁
+
+`PASSWORDS` 打开后如果锁定，屏幕就是 PIN 键盘：
+
+```
+LOCKED                          enter PIN
+┌────┐ ┌────┐ ┌────┐ ┌────┐
+│ 2  │ │ 4  │ │ 6  │ │ -  │     ← 当前位用 B/C 调，A 确认
+└────┘ └────┘ └────┘ └────┘
+          wrong PIN
+A: confirm   B/C: change digit
+Home: leave
+```
+
+- `B` / `C`：当前位 0–9 滚动；`A`：确认这一位并跳到下一位
+- 第 4 位确认后自动校验：对 → 直接进列表；错 → 清空重来并提示 `wrong PIN`
+- 连错 **5 次** → 冷却 **30 秒**（期间屏幕显示 `wait N s`）
+- 设备里没设过 PIN → 显示 `NO PIN SET / set one in the desktop tool`
+
+**一个 PIN，两边通用**：桌面工具第一次设 PIN 时会通过 `PWD SETPIN` 同步给设备
+（连不上就等下次解锁时再同步）。之后在设备上按数字、或在电脑上输 PIN，都能解同一把锁。
+
+> 串口也有 `PWD SETPIN <4-8位>` / `PWD PINSTATUS` / `PWD TRYPIN <pin>`：前两个方便配置与排查，
+> `TRYPIN` 用于校验（同样吃 30 秒冷却）。注意**能接 USB 的人可以直接重设 PIN**——
+> 这仍在"不防物理接触"的边界里，锁挡的是日常顺手乱按。
+
 > 明确边界：这层锁挡的是"顺手用一下"的人。存储仍是 NVS 明文 JSON，能读 flash 的人照样读得到；
 > 真要防那一层才需要加密（AES-GCM + 电脑持钥），当前按用户选择没有做。

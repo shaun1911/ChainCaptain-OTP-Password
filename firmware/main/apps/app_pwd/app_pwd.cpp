@@ -44,11 +44,79 @@ void AppPwd::onOpen()
 
     _view = std::make_unique<view::PwdView>();
     _view->init();
+    _pin.clear();
+    _digit         = 0;
+    _lock_message.clear();
+    _lock_error    = false;
+    _lock_message_at = 0;
+
+    if (pwd::isLocked()) {
+        _view->renderLock(_pin, _digit, "", false, pwd::hasPin());
+        return;
+    }
+
     _entries  = pwd::list();
     _selected = pwd::selected();
     _view->render(_entries, _selected, true);
 
     mclog::tagInfo(getAppInfo().name, "loaded {} entries", static_cast<unsigned>(_entries.size()));
+}
+
+void AppPwd::handleLockKeys(input::KeyEvent event)
+{
+    if (!pwd::hasPin()) {
+        if (_view) {
+            _view->renderLock("", 0, "", false, false);
+        }
+        return;
+    }
+
+    const std::uint32_t cooldown = pwd::pinCooldownRemaining();
+    if (cooldown > 0) {
+        char text[32];
+        std::snprintf(text, sizeof(text), "wait %u s", static_cast<unsigned>((cooldown + 999) / 1000));
+        if (_view) {
+            _view->renderLock(_pin, _digit, text, true, true);
+        }
+        return;
+    }
+
+    if (event == input::KeyEvent::Previous || event == input::KeyEvent::PreviousRepeat) {
+        _digit = (_digit + 9) % 10;
+        audio::play_ui_sfx(audio::UiSfx::Navigate);
+    } else if (event == input::KeyEvent::Next || event == input::KeyEvent::NextRepeat) {
+        _digit = (_digit + 1) % 10;
+        audio::play_ui_sfx(audio::UiSfx::Navigate);
+    } else if (event == input::KeyEvent::OkPressed) {
+        _pin.push_back(static_cast<char>('0' + _digit));
+        _digit = 0;
+        audio::play_ui_sfx(audio::UiSfx::Confirm);
+
+        if (_pin.size() == pwd::PinLength) {
+            if (pwd::verifyPin(_pin)) {
+                pwd::unlock();
+                _pin.clear();
+                _lock_error = false;
+                _lock_message.clear();
+                _entries  = pwd::list();
+                _selected = pwd::selected();
+                if (_view) {
+                    _view->render(_entries, _selected, true);
+                }
+                mclog::tagInfo(getAppInfo().name, "unlocked with PIN");
+                return;
+            }
+            _pin.clear();
+            _lock_error      = true;
+            _lock_message_at = GetHAL().millis();
+            _lock_message    = pwd::pinCooldownRemaining() > 0 ? "too many tries" : "wrong PIN";
+            audio::play_ui_sfx(audio::UiSfx::Boundary);
+        }
+    }
+
+    if (_view) {
+        _view->renderLock(_pin, _digit, _lock_message, _lock_error, true);
+    }
 }
 
 void AppPwd::onRunning()
@@ -57,6 +125,19 @@ void AppPwd::onRunning()
     if (event == input::KeyEvent::Home) {
         audio::play_ui_sfx(audio::UiSfx::Back);
         close();
+        return;
+    }
+
+    if (pwd::isLocked()) {
+        handleLockKeys(event);
+        // The desktop tool may unlock in the meantime; pick that up without a keypress.
+        if (!pwd::isLocked()) {
+            _entries  = pwd::list();
+            _selected = pwd::selected();
+            if (_view) {
+                _view->render(_entries, _selected, true);
+            }
+        }
         return;
     }
     if (event == input::KeyEvent::OkPressed) {

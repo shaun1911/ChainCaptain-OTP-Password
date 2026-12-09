@@ -767,6 +767,8 @@ class OtpTool(QWidget):
             self._request_passwords()
             if self._unlocked:
                 self._send("PWD UNLOCK")
+                if self._config.get("pin_set", True):
+                    pass  # PIN already synced at unlock time; nothing to redo here
         else:
             self._status_poll.stop()
             self._state = DeviceState()
@@ -1199,20 +1201,24 @@ class OtpTool(QWidget):
                 self._config["pin_salt"] = salt
                 self._config["pin_hash"] = hash_pin(pin, salt)
                 save_config(self._config)
-                self._apply_unlock()
+                self._apply_unlock(pin)
                 return
             salt = self._config.get("pin_salt", "")
             if hash_pin(pin, salt) != self._config.get("pin_hash"):
                 QMessageBox.warning(self, "PIN 不正确", "再试一次。")
                 continue
-            self._apply_unlock()
+            self._apply_unlock(pin)
             return
 
-    def _apply_unlock(self) -> None:
+    def _apply_unlock(self, pin: str = "") -> None:
         self._unlocked = True
         self._last_activity = time.time()
-        self._log("已解锁（设备端也会收到 UNLOCK）")
+        self._log("已解锁")
         if self._thread is not None:
+            # Keep one PIN for both sides: the device keypad accepts the same digits, so it
+            # can be unlocked without the PC as well.
+            if pin:
+                self._send(f"PWD SETPIN {pin}")
             self._send("PWD UNLOCK")
 
     def _lock(self, reason: str) -> None:

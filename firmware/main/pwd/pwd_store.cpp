@@ -15,9 +15,11 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <random>
 #include <nvs.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include <mbedtls/sha256.h>
 #include <mooncake_log.h>
 #include <nvs_flash.h>
 
@@ -35,8 +37,13 @@ std::atomic<bool> g_unlocked{false};
 // only a transition from connected to disconnected re-locks the vault.
 bool g_link_was_up = false;
 std::atomic<std::uint32_t> g_last_activity{0};
+std::string g_pin_salt;   // hex, 8 random bytes
+std::string g_pin_hash;   // hex sha256(salt || pin)
+int g_pin_failures = 0;
+std::uint32_t g_pin_blocked_until = 0;
 
 void autoLockTask(void*);
+void loadPinLocked();
 
 std::mutex g_mutex;
 std::vector<Entry> g_entries;
@@ -207,6 +214,7 @@ void init()
     {
         std::lock_guard<std::mutex> lock(g_mutex);
         loadLocked();
+        loadPinLocked();
     }
     g_unlocked.store(false);  // always start locked
     xTaskCreate(autoLockTask, "pwd_lock", 3072, nullptr, 2, nullptr);
@@ -318,6 +326,141 @@ bool buildTypingText(std::size_t index, std::string& text, std::string& error)
     text = entry.login_mode && !entry.username.empty() ? entry.username + "\t" + entry.password + "\n"
                                                        : entry.password;
     return true;
+}
+
+namespace {
+
+std::string hexOf(const std::uint8_t* bytes, std::size_t length)
+{
+    static const char* Hex = "0123456789abcdef";
+    std::string out;
+    out.reserve(length * 2);
+    for (std::size_t index = 0; index < length; ++index) {
+        out.push_back(Hex[(bytes[index] >> 4) & 0x0f]);
+        out.push_back(Hex[bytes[index] & 0x0f]);
+    }
+    return out;
+}
+
+std::string hashPin(const std::string& salt, const std::string& pin)
+{
+    std::uint8_t digest[32] = {};
+    mbedtls_sha256_context context;
+    mbedtls_sha256_init(&context);
+    mbedtls_sha256_starts(&context, 0);
+    mbedtls_sha256_update(&context, reinterpret_cast<const std::uint8_t*>(salt.data()), salt.size());
+    mbedtls_sha256_update(&context, reinterpret_cast<const std::uint8_t*>(pin.data()), pin.size());
+    mbedtls_sha256_finish(&context, digest);
+    mbedtls_sha256_free(&context);
+    return hexOf(digest, sizeof(digest));
+}
+
+std::uint32_t nowMs()
+{
+    return static_cast<std::uint32_t>(xTaskGetTickCount() * portTICK_PERIOD_MS);
+}
+
+void persistPinLocked()
+{
+    if (!nvsReady()) {
+        return;
+    }
+    nvs_handle_t handle = 0;
+    if (nvs_open(Namespace, NVS_READWRITE, &handle) != ESP_OK) {
+        return;
+    }
+    nvs_set_str(handle, "pin_salt", g_pin_salt.c_str());
+    nvs_set_str(handle, "pin_hash", g_pin_hash.c_str());
+    nvs_commit(handle);
+    nvs_close(handle);
+}
+
+void loadPinLocked()
+{
+    g_pin_salt.clear();
+    g_pin_hash.clear();
+    if (!nvsReady()) {
+        return;
+    }
+    nvs_handle_t handle = 0;
+    if (nvs_open(Namespace, NVS_READONLY, &handle) != ESP_OK) {
+        return;
+    }
+    char buffer[96] = {};
+    std::size_t size = sizeof(buffer);
+    if (nvs_get_str(handle, "pin_salt", buffer, &size) == ESP_OK) {
+        g_pin_salt.assign(buffer, size > 0 ? size - 1 : 0);
+    }
+    size = sizeof(buffer);
+    if (nvs_get_str(handle, "pin_hash", buffer, &size) == ESP_OK) {
+        g_pin_hash.assign(buffer, size > 0 ? size - 1 : 0);
+    }
+    nvs_close(handle);
+}
+
+}  // namespace
+
+bool setPin(const std::string& pin, std::string& error)
+{
+    if (pin.size() < PinLength || pin.size() > 8) {
+        error = "pin must be 4-8 digits";
+        return false;
+    }
+    for (const char character : pin) {
+        if (character < '0' || character > '9') {
+            error = "pin must be digits";
+            return false;
+        }
+    }
+
+    std::random_device device;
+    std::uint8_t salt[8] = {};
+    for (auto& byte : salt) {
+        byte = static_cast<std::uint8_t>(device() & 0xff);
+    }
+
+    std::lock_guard<std::mutex> lock(g_mutex);
+    g_pin_salt = hexOf(salt, sizeof(salt));
+    g_pin_hash = hashPin(g_pin_salt, pin);
+    g_pin_failures = 0;
+    g_pin_blocked_until = 0;
+    persistPinLocked();
+    return true;
+}
+
+bool hasPin()
+{
+    std::lock_guard<std::mutex> lock(g_mutex);
+    return !g_pin_hash.empty();
+}
+
+std::uint32_t pinCooldownRemaining()
+{
+    const std::int32_t remaining = static_cast<std::int32_t>(g_pin_blocked_until - nowMs());
+    return remaining > 0 ? static_cast<std::uint32_t>(remaining) : 0;
+}
+
+bool verifyPin(const std::string& pin)
+{
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (g_pin_hash.empty()) {
+        return false;
+    }
+    if (pinCooldownRemaining() > 0) {
+        return false;
+    }
+    if (hashPin(g_pin_salt, pin) == g_pin_hash) {
+        g_pin_failures = 0;
+        g_pin_blocked_until = 0;
+        return true;
+    }
+
+    if (++g_pin_failures >= MaxPinAttempts) {
+        g_pin_failures = 0;
+        g_pin_blocked_until = nowMs() + PinCooldownMs;
+        mclog::tagWarn("pwd", "too many wrong PINs, cooling down");
+    }
+    return false;
 }
 
 void unlock()
@@ -507,6 +650,43 @@ bool handleConsoleCommand(const std::vector<std::string>& tokens)
     if (command == "SHOW") {
         g_show_request.store(true);
         reply("OK SHOW");
+        return true;
+    }
+
+    if (command == "SETPIN") {
+        if (tokens.size() < first + 2) {
+            reply("ERR ARG PWD SETPIN <4-8 digits>");
+            return true;
+        }
+        std::string error;
+        if (!setPin(tokens[first + 1], error)) {
+            reply("ERR SETPIN %s", error.c_str());
+            return true;
+        }
+        reply("OK SETPIN");
+        return true;
+    }
+
+    if (command == "TRYPIN") {
+        if (tokens.size() < first + 2) {
+            reply("ERR ARG PWD TRYPIN <digits>");
+            return true;
+        }
+        if (pinCooldownRemaining() > 0) {
+            reply("ERR TRYPIN blocked=%u", static_cast<unsigned>(pinCooldownRemaining() / 1000));
+            return true;
+        }
+        const bool match = verifyPin(tokens[first + 1]);
+        if (match) {
+            unlock();
+        }
+        reply("OK TRYPIN match=%d locked=%d", match ? 1 : 0, isLocked() ? 1 : 0);
+        return true;
+    }
+
+    if (command == "PINSTATUS") {
+        reply("OK PINSTATUS haspin=%d blocked=%u", hasPin() ? 1 : 0,
+              static_cast<unsigned>(pinCooldownRemaining() / 1000));
         return true;
     }
 
