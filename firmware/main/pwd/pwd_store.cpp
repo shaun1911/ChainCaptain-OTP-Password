@@ -16,6 +16,9 @@
 #include <cstring>
 #include <mutex>
 #include <nvs.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include <mooncake_log.h>
 #include <nvs_flash.h>
 
 namespace pwd {
@@ -27,6 +30,13 @@ constexpr char KeyDatabase[] = "db";
 constexpr char ReplyPrefix[] = "#PWD ";
 
 std::atomic<bool> g_show_request{false};
+std::atomic<bool> g_unlocked{false};
+// Unlocking while no host is connected is legitimate (the link may come up later), so
+// only a transition from connected to disconnected re-locks the vault.
+bool g_link_was_up = false;
+std::atomic<std::uint32_t> g_last_activity{0};
+
+void autoLockTask(void*);
 
 std::mutex g_mutex;
 std::vector<Entry> g_entries;
@@ -194,8 +204,12 @@ void loadLocked()
 
 void init()
 {
-    std::lock_guard<std::mutex> lock(g_mutex);
-    loadLocked();
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        loadLocked();
+    }
+    g_unlocked.store(false);  // always start locked
+    xTaskCreate(autoLockTask, "pwd_lock", 3072, nullptr, 2, nullptr);
 }
 
 std::vector<Entry> list()
@@ -283,7 +297,13 @@ bool clear()
 
 bool buildTypingText(std::size_t index, std::string& text, std::string& error)
 {
+    if (g_unlocked.load() == false) {
+        error = "vault locked - unlock in the desktop tool";
+        return false;
+    }
+
     std::lock_guard<std::mutex> lock(g_mutex);
+    g_last_activity.store(static_cast<std::uint32_t>(xTaskGetTickCount() * portTICK_PERIOD_MS));
     if (index >= g_entries.size()) {
         error = "index out of range";
         return false;
@@ -299,6 +319,55 @@ bool buildTypingText(std::size_t index, std::string& text, std::string& error)
                                                        : entry.password;
     return true;
 }
+
+void unlock()
+{
+    g_unlocked.store(true);
+    g_last_activity.store(static_cast<std::uint32_t>(xTaskGetTickCount() * portTICK_PERIOD_MS));
+}
+
+void lock()
+{
+    g_unlocked.store(false);
+}
+
+bool isLocked()
+{
+    return g_unlocked.load() == false;
+}
+
+namespace {
+
+// Re-locks when the link drops or the vault sits unused, so walking away (or a sleeping
+// PC) closes the typing path without any user action.
+void autoLockTask(void*)
+{
+    while (true) {
+        vTaskDelay(pdMS_TO_TICKS(1000));
+        if (g_unlocked.load() == false) {
+            continue;
+        }
+        const std::uint32_t now = static_cast<std::uint32_t>(xTaskGetTickCount() * portTICK_PERIOD_MS);
+        const std::uint32_t idle = now - g_last_activity.load();
+
+        const bool link_up = ble_hid::isConnected();
+        if (link_up) {
+            g_link_was_up = true;
+        } else if (g_link_was_up) {
+            g_link_was_up = false;
+            lock();
+            mclog::tagInfo("pwd", "locked (link dropped)");
+            continue;
+        }
+
+        if (static_cast<std::int32_t>(idle - IdleLockMs) > 0) {
+            lock();
+            mclog::tagInfo("pwd", "locked (idle)");
+        }
+    }
+}
+
+}  // namespace
 
 bool handleConsoleCommand(const std::vector<std::string>& tokens)
 {
@@ -320,10 +389,10 @@ bool handleConsoleCommand(const std::vector<std::string>& tokens)
 
     if (command == "LIST" || command == "PWD") {
         std::lock_guard<std::mutex> lock(g_mutex);
-        reply("OK LIST count=%u sel=%u", static_cast<unsigned>(g_entries.size()),
-              static_cast<unsigned>(g_selected));
-        if (g_entries.empty()) {
-            return true;
+        reply("OK LIST count=%u sel=%u locked=%d", static_cast<unsigned>(g_entries.size()),
+              static_cast<unsigned>(g_selected), isLocked() ? 1 : 0);
+        if (g_entries.empty() || isLocked()) {
+            return true;  // locked: names/usernames stay on the device
         }
         std::string items;
         for (std::size_t index = 0; index < g_entries.size(); ++index) {
@@ -438,6 +507,18 @@ bool handleConsoleCommand(const std::vector<std::string>& tokens)
     if (command == "SHOW") {
         g_show_request.store(true);
         reply("OK SHOW");
+        return true;
+    }
+
+    if (command == "UNLOCK") {
+        unlock();
+        reply("OK UNLOCK locked=0");
+        return true;
+    }
+
+    if (command == "LOCK") {
+        lock();
+        reply("OK LOCK locked=1");
         return true;
     }
 

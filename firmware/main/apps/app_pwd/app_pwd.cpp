@@ -108,6 +108,15 @@ void AppPwd::typeSelected()
     if (_entries.empty()) {
         return;
     }
+    if (pwd::isLocked()) {
+        audio::play_ui_sfx(audio::UiSfx::Boundary);
+        if (_view) {
+            _view->setStatus("LOCKED - unlock in the tool", true);
+        }
+        _status_tick = GetHAL().millis();
+        return;
+    }
+
     if (!ble_hid::isConnected()) {
         audio::play_ui_sfx(audio::UiSfx::Boundary);
         if (_view) {

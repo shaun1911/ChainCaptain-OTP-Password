@@ -26,6 +26,11 @@ import hashlib
 import hmac
 import re
 import struct
+import hashlib
+import json
+import os
+import pathlib
+import secrets
 import sys
 import time
 from dataclasses import dataclass, field
@@ -46,6 +51,9 @@ from PySide6.QtWidgets import (
     QApplication,
     QFrame,
     QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QMessageBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -261,6 +269,86 @@ class PasswordRow:
     login_mode: bool = True
 
 
+APP_DIR = pathlib.Path(os.environ.get("APPDATA", str(pathlib.Path.home()))) / "ChainCaptainTool"
+CONFIG_PATH = APP_DIR / "settings.json"
+DEFAULT_IDLE_SECONDS = 600
+PIN_ITERATIONS = 120_000
+
+
+def load_config() -> dict:
+    try:
+        return json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001 - missing/corrupt config just means "not set up"
+        return {}
+
+
+def save_config(data: dict) -> None:
+    APP_DIR.mkdir(parents=True, exist_ok=True)
+    CONFIG_PATH.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def hash_pin(pin: str, salt_hex: str) -> str:
+    salt = bytes.fromhex(salt_hex)
+    return hashlib.pbkdf2_hmac("sha256", pin.encode("utf-8"), salt, PIN_ITERATIONS).hex()
+
+
+class PinGate(QDialog):
+    """Blocks the window until the right PIN is entered (or until it is set up)."""
+
+    def __init__(self, parent, setting_up: bool) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("设置 PIN" if setting_up else "解锁")
+        self.setModal(True)
+        self.setMinimumWidth(320)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 18, 20, 16)
+        layout.setSpacing(10)
+
+        hint = QLabel(
+            "首次使用：设置一个 PIN，之后每次打开工具、或离开超过 %d 分钟都要输入。"
+            % (DEFAULT_IDLE_SECONDS // 60)
+            if setting_up
+            else "输入 PIN 解锁（离开一段时间后会自动重新锁定）"
+        )
+        hint.setWordWrap(True)
+        hint.setObjectName("Muted")
+        layout.addWidget(hint)
+
+        self.pin_input = QLineEdit()
+        self.pin_input.setEchoMode(QLineEdit.EchoMode.Password)
+        self.pin_input.setPlaceholderText("至少 4 位数字")
+        self.pin_input.setMaxLength(12)
+        layout.addWidget(self.pin_input)
+
+        self.confirm_input = QLineEdit()
+        self.confirm_input.setEchoMode(QLineEdit.EchoMode.Password)
+        self.confirm_input.setPlaceholderText("再输一次")
+        self.confirm_input.setMaxLength(12)
+        if setting_up:
+            layout.addWidget(self.confirm_input)
+
+        self.error_label = QLabel("")
+        self.error_label.setObjectName("Muted")
+        layout.addWidget(self.error_label)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+        self.setStyleSheet(
+            "QDialog { background: #151A21; } QLabel { color: #C9D1D9; }"
+            "QLineEdit { background:#0F141A; border:1px solid #2A3441; border-radius:8px; padding:8px 10px; }"
+            "QPushButton { background:#238636; border:1px solid #2EA043; border-radius:8px;"
+            " padding:7px 16px; color:#fff; font-weight:600; }"
+        )
+        self._setting_up = setting_up
+
+    def pin(self) -> str:
+        return self.pin_input.text()
+
+
 class OtpTool(QWidget):
     def __init__(self, initial_port: Optional[str]) -> None:
         super().__init__()
@@ -272,6 +360,9 @@ class OtpTool(QWidget):
         self._state = DeviceState()
         self._state_at = 0.0
         self._last_code_request = 0.0
+        self._config = load_config()
+        self._unlocked = False
+        self._last_activity = time.time()
         self._tokens: list[TokenRow] = []
         self._passwords: list[PasswordRow] = []
         self._pwd_selected = 0
@@ -290,6 +381,12 @@ class OtpTool(QWidget):
         self._apply_theme()
         self._refresh_ports()
         self._update_status_labels()
+
+        self._lock_tick = QTimer(self)
+        self._lock_tick.setInterval(5000)
+        self._lock_tick.timeout.connect(self._check_idle)
+        self._lock_tick.start()
+        QTimer.singleShot(0, self._prompt_unlock)
 
     # ------------------------------------------------------------------ layout
 
@@ -668,6 +765,8 @@ class OtpTool(QWidget):
             self._request_status()
             self._request_tokens()
             self._request_passwords()
+            if self._unlocked:
+                self._send("PWD UNLOCK")
         else:
             self._status_poll.stop()
             self._state = DeviceState()
@@ -1078,6 +1177,74 @@ class OtpTool(QWidget):
                 self._request_tokens()
                 self._request_passwords()
         super().changeEvent(event)
+
+    # ------------------------------------------------------------ access lock
+
+    def _prompt_unlock(self) -> None:
+        setting_up = "pin_hash" not in self._config
+        while True:
+            dialog = PinGate(self, setting_up)
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                self.close()  # refusing to unlock means refusing to run
+                return
+            pin = dialog.pin()
+            if len(pin) < 4:
+                QMessageBox.warning(self, "PIN 太短", "至少 4 位。")
+                continue
+            if setting_up:
+                if pin != dialog.confirm_input.text():
+                    QMessageBox.warning(self, "两次不一致", "请重新输入。")
+                    continue
+                salt = secrets.token_hex(16)
+                self._config["pin_salt"] = salt
+                self._config["pin_hash"] = hash_pin(pin, salt)
+                save_config(self._config)
+                self._apply_unlock()
+                return
+            salt = self._config.get("pin_salt", "")
+            if hash_pin(pin, salt) != self._config.get("pin_hash"):
+                QMessageBox.warning(self, "PIN 不正确", "再试一次。")
+                continue
+            self._apply_unlock()
+            return
+
+    def _apply_unlock(self) -> None:
+        self._unlocked = True
+        self._last_activity = time.time()
+        self._log("已解锁（设备端也会收到 UNLOCK）")
+        if self._thread is not None:
+            self._send("PWD UNLOCK")
+
+    def _lock(self, reason: str) -> None:
+        if not self._unlocked:
+            return
+        self._unlocked = False
+        # Drop what is on screen so a passer-by cannot read it while the dialog is up.
+        self.code_label.setText("------")
+        self.progress.setValue(0)
+        self.local_label.setText("本地校验：-")
+        self.token_list.clear()
+        self.pwd_list.clear()
+        if self._thread is not None:
+            self._send("PWD LOCK")
+        self._log(f"已锁定（{reason}）")
+        self._prompt_unlock()
+
+    def _check_idle(self) -> None:
+        if not self._unlocked:
+            return
+        idle = int(self._config.get("idle_seconds", DEFAULT_IDLE_SECONDS))
+        if time.time() - self._last_activity > idle:
+            self._lock(f"空闲 {idle // 60} 分钟")
+
+    def event(self, event) -> bool:  # noqa: N802 - Qt naming
+        if event.type() in (
+            QEvent.Type.KeyPress,
+            QEvent.Type.MouseButtonPress,
+            QEvent.Type.Wheel,
+        ):
+            self._last_activity = time.time()
+        return super().event(event)
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt naming
         self._disconnect()

@@ -197,6 +197,12 @@ void PwdView::drawFooter(lgfx::LGFX_Sprite& canvas)
     canvas.setTextColor(ble_hid::isConnected() ? ColorAccent : ColorMuted, ColorBackground);
     canvas.drawString(ble_hid::isConnected() ? "BT: connected" : "BT: not paired", Margin, ScreenHeight - 28);
 
+    if (pwd::isLocked()) {
+        canvas.setTextDatum(lgfx::textdatum_t::top_center);
+        canvas.setTextColor(ColorWarning, ColorBackground);
+        canvas.drawString("VAULT LOCKED", ScreenWidth / 2, ScreenHeight - 28);
+    }
+
     canvas.setTextDatum(lgfx::textdatum_t::top_right);
     canvas.setTextColor(ColorMuted, ColorBackground);
     canvas.drawString("A:type B/C:move", ScreenWidth - Margin, ScreenHeight - 28);

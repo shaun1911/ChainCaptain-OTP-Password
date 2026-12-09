@@ -201,3 +201,27 @@ DMA-capable 内部 RAM 抢光，M5GFX 拿到 NULL 没有判空。修法：
 - **BLE 键盘到不了预启动阶段**（BIOS/BitLocker PIN）——这是蓝牙的固有边界。
 - Wi-Fi 与蓝牙共用射频，重度 Wi-Fi 传输时按键可能会慢一点。
 - 键位是 **US 布局**；AZERTY 等布局的数字行需要 Shift，可能打出别的符号。
+
+## 8. 会话锁（防日常误用）
+
+需求很具体：**不防丢、不防拆机，只防"放在桌上被别人拿起来按两下"**。所以这里不加密存储，
+只做一把锁——锁着的时候设备不响应打字，工具不输入 PIN 就什么都看不到。
+
+| 触发 | 行为 |
+|---|---|
+| 开机 | 密码库默认**锁定** |
+| 蓝牙断开（拔线/电脑睡眠/走远） | 立刻锁定，内存里那点可打字状态清掉 |
+| 5 分钟没有打字 | 自动锁定（`pwd::IdleLockMs`） |
+| 工具启动 / 空闲 10 分钟 | 弹 PIN 框；不输就关窗口，列表和口令都已清空 |
+
+命令：`PWD LOCK` / `PWD UNLOCK`（工具解锁后会自动下发 `PWD UNLOCK`）。锁定时：
+
+- `PWD TYPE` 返回 `ERR TYPE vault locked - unlock in the desktop tool`
+- `PWD LIST` 只回 `count=... locked=1`，**不回条目名**
+- 设备屏幕底部显示 `VAULT LOCKED`，按 `A` 提示 `LOCKED - unlock in the tool`
+
+PIN 存在电脑本地：`%APPDATA%\ChainCaptainTool\settings.json`，PBKDF2-HMAC-SHA256
+（120k 次迭代 + 随机盐），只存哈希不存明文。**忘 PIN 就要删这个文件重新设**——设备里的密码不受影响。
+
+> 明确边界：这层锁挡的是"顺手用一下"的人。存储仍是 NVS 明文 JSON，能读 flash 的人照样读得到；
+> 真要防那一层才需要加密（AES-GCM + 电脑持钥），当前按用户选择没有做。

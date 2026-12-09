@@ -6,6 +6,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -35,8 +36,16 @@ bool remove(std::size_t index, std::string& error);
 bool select(std::size_t index, std::string& error);
 bool clear();
 
-// Text the BLE keyboard should send for one entry.
+// Text the BLE keyboard should send for one entry. Fails while the vault is locked.
 bool buildTypingText(std::size_t index, std::string& text, std::string& error);
+
+// Session lock: the vault starts locked on every boot and re-locks when the BLE link
+// drops (or after IdleLockMs without typing), so a device left on the desk cannot type
+// anything until it is unlocked from the desktop tool.
+void unlock();
+void lock();
+bool isLocked();
+inline constexpr std::uint32_t IdleLockMs = 300000;  // 5 min
 
 // Console hook: handles "PWD ..." lines. Replies carry the "#PWD " prefix.
 bool handleConsoleCommand(const std::vector<std::string>& tokens);
